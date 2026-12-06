@@ -29,25 +29,117 @@ function generateType(typeName, typeSchema) {
 }
 
 function getGeneratedCode(typeName, typeSchema) {
-  const generatedType = getGeneratedType(typeSchema);
+  const { generatedType, imports } = getGeneratedType(typeSchema);
 
-  return `export type ${typeName} = ${generatedType};`;
+  const importToAdd = [...imports]
+    .map((name) => `import type { ${name} } from "./${name}";`)
+    .join("\n");
+
+  return `
+${importToAdd}
+
+export type ${typeName} = ${generatedType};
+`;
 }
+
 
 function getGeneratedType(typeSchema) {
-  const schemaType = typeSchema.type;
+  const imports = new Set();
 
-  // TO DO: Generate typescript code from schema
-  switch (schemaType) {
-    case "number":
-    case "integer":
-    case "string":
-    case "boolean":
-    case "array":
-    case "object":
-    default:
-      return "";
+  function generate(schema) {
+    if (!schema) return "unknown";
+
+    const types = [];
+
+    // $ref
+    if (schema.$ref) {
+      const typeName = schema.$ref.split("/").pop();
+      imports.add(typeName);
+      types.push(typeName);
+    }
+
+    // Composition : allOf, oneOf, anyOf
+    if (schema.allOf) {
+      types.push(
+        schema.allOf
+          .map((item) => `(${generate(item)})`)
+          .join(" & ")
+      );
+    }
+
+    if (schema.oneOf) {
+      types.push(
+        schema.oneOf
+          .map((item) => `(${generate(item)})`)
+          .join(" | ")
+      );
+    }
+
+    if (schema.anyOf) {
+      types.push(
+        schema.anyOf
+          .map((item) => `(${generate(item)})`)
+          .join(" | ")
+      );
+    }
+
+    // Enum
+    if (schema.enum) {
+      return schema.enum
+          .map((value) => JSON.stringify(value))
+          .join(" | ");
+    }
+
+    // Types primitifs et objets
+    switch (schema.type) {
+      case "number":
+      case "integer":
+        types.push("number");
+        break;
+
+      case "string":
+        types.push("string");
+        break;
+
+      case "boolean":
+        types.push("boolean");
+        break;
+
+      case "array":
+        types.push(`(${generate(schema.items)})[]`);
+        break;
+
+      case "object": {
+        const requiredFields = schema.required ?? [];
+        const properties = schema.properties ?? {};
+
+        const fields = Object.entries(properties).map(
+          ([key, value]) => {
+            const isRequired = requiredFields.includes(key);
+
+            return `  ${key}${isRequired ? "" : "?"}: ${generate(value)};`;
+          }
+        );
+
+        if (fields.length > 0) {
+          types.push(`{\n${fields.join("\n")}\n}`);
+        } 
+
+        break;
+      }
+    }
+
+    // Si plusieurs éléments sont présents, ils sont combinés par intersection.
+    return types.length > 0
+      ? types.map((type) => `(${type})`).join(" & ")
+      : "unknown";
   }
+
+  return {
+    generatedType: generate(typeSchema),
+    imports,
+  };
 }
+
 
 generateSpotifyClient();

@@ -3,19 +3,18 @@ import './App.css';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import swal from 'sweetalert';
+import { getUsersSavedTracks } from './lib/spotify/api/tracks/tracks';
+import type { TrackObject } from './lib/spotify/model';
 
 // Token Spotify temporaire
-const apiToken: string = 'update-me';
+const apiToken: string = 'BQDHhtCSNo0fHl1MAW2spRHH5wq59oYjIWSPZ9f1AA8lWOHuxho_syXNaIMsTlLPCyea0fVzu3yEKvVxyXj7RTpLMD4IygFlbgUpx38LGEdVNBf97kaFuCtImK-CiIfujGCILSIYoqltAWpYMeGyN60OsqjbDCZg7wUKLR-D73tvNskE9Ob9t57nXN367qCt0xc4hbO73tfmr8mRwtl5hkPIbK54JaK5u-oHM4XANymozjNpdL9Evf_cXkHBHRV0t-4WoV3mljf1uMP57CJ4b3BOuoefyQYpjBQQhFGE83JaBUS1xgm_vWmfD1S9OhPNx1bDje9iT7nJX5HmpHpSdN2Hb45zDUPgqec3FW9FWx4VeDOK5MOle6lVLdfb69BTKqx34DOAtrazCq8wQy4g32f7Uw';
 
-type SpotifyTrack = {
-  id: string;
-  name: string;
-  artists: { name: string }[];
-  album: { images: { url: string }[] };
-  external_ids?: { isrc?: string };
-};
+// Types générés par orval depuis openapi.json : on rend obligatoires les champs utilisés par le jeu
+type SpotifyTrack = TrackObject &
+  Required<Pick<TrackObject, 'id' | 'name' | 'artists' | 'album'>>;
 
-type SavedTrack = { track: SpotifyTrack | null };
+const isPlayableTrack = (track?: TrackObject): track is SpotifyTrack =>
+  Boolean(track?.id && track.name && track.artists && track.album);
 
 type Round = {
   answer: SpotifyTrack;
@@ -31,11 +30,9 @@ const fetchTracks = async (): Promise<SpotifyTrack[]> => {
       'Aucun token Spotify : ajoute VITE_SPOTIFY_TOKEN dans .env.local puis relance `npm run dev`.',
     );
   }
-  const response = await fetch(
-    'https://api.spotify.com/v1/me/tracks?limit=50',
-    {
-      headers: { Authorization: 'Bearer ' + apiToken },
-    },
+  const response = await getUsersSavedTracks(
+    { limit: 50 },
+    { headers: { Authorization: 'Bearer ' + apiToken } },
   );
 
   if (response.status === 401) {
@@ -43,14 +40,13 @@ const fetchTracks = async (): Promise<SpotifyTrack[]> => {
       'Token Spotify expiré ou invalide : génères-en un nouveau.',
     );
   }
-  if (!response.ok) {
+  if (response.status !== 200) {
     throw new Error(`Fetching tracks failed with status ${response.status}`);
   }
-  const data = (await response.json()) as { items: SavedTrack[] };
 
-  return data.items
+  return (response.data.items ?? [])
     .map(item => item.track)
-    .filter((track): track is SpotifyTrack => Boolean(track?.id));
+    .filter(isPlayableTrack);
 };
 
 // Spotify ne fournit plus de preview_url : on récupère l'extrait de 30 s sur Deezer
